@@ -164,6 +164,7 @@
               />
               <select id="model-sort" aria-label="Sort models">
                 <option value="cheap">Cheapest first</option>
+                <option value="score">Best score first</option>
                 <option value="expensive">Most expensive first</option>
                 <option value="name">Name</option>
               </select>
@@ -176,7 +177,8 @@
                     <th scope="col" class="number">Input / 1M</th>
                     <th scope="col" class="number">Output / 1M</th>
                     <th scope="col" class="number">1,000 emails</th>
-                    <th scope="col"><span class="sr-only">Switch</span></th>
+                    <th scope="col" class="number">Score</th>
+                    <th scope="col"><span class="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody id="models"></tbody>
@@ -185,8 +187,9 @@
             <p class="small">
               Prices are Cloudflare's, in US dollars per million tokens. The
               cost of 1,000 emails is an estimate for about 1,000 tokens in and
-              50 out per email. A model must pass two test emails before it is
-              used.
+              50 out per email. Benchmark scores a model on 20 sample emails and
+              saves the result; select a score for details. A model must pass
+              two test emails before it is used.
             </p>
           </div>
         </section>

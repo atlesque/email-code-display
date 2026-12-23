@@ -17,12 +17,14 @@ import {
 import { poll } from "./poll";
 import {
   activeModel,
+  aiError,
   aiHealth,
   listModels,
   recordHealth,
   selectModel,
   testModel,
 } from "./ai";
+import { runBenchmark, savedBenchmarks } from "./benchmark";
 import { readLogs } from "./log";
 import { diagnose } from "./diagnostics";
 import { hook, renewWatches } from "./push";
@@ -226,10 +228,25 @@ async function route(
         return json({
           current: await activeModel(env),
           models: await listModels(env),
+          benchmarks: await savedBenchmarks(env),
         });
       } catch {
         console.error(JSON.stringify({ event: "model_list_failed" }));
         return json({ error: "Cloudflare's model list is unavailable" }, 502);
+      }
+    }
+    if (path === "/api/benchmark" && request.method === "POST") {
+      const { model } = await boundedJson<{ model: string }>(
+        new Response(request.body),
+        4096,
+      );
+      if (!(await listModels(env)).some((m) => m.id === model))
+        return json({ error: "This model is not available" }, 400);
+      try {
+        return json(await runBenchmark(env, model));
+      } catch (e) {
+        const { message, detail } = aiError(e);
+        return json({ error: message, detail }, 422);
       }
     }
     if (path === "/api/models" && request.method === "POST") {

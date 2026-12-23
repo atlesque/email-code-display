@@ -225,8 +225,11 @@ document.addEventListener("visibilitychange", pollDisplay);
 
 // AI model
 let models = [],
+  benchmarks = {},
   currentModel = "",
   switching = "";
+const benchmarking = new Set(),
+  openScores = new Set();
 const price = (value) =>
   value === null
     ? "–"
@@ -262,15 +265,18 @@ function renderModels() {
     sort = $("model-sort").value;
   const shown = models.filter((m) => m.id.toLowerCase().includes(query));
   const cost = (m, missing) => (m.cost === null ? missing : m.cost);
+  const score = (m) => benchmarks[m.id]?.score ?? -1;
   shown.sort((a, b) =>
     sort === "name"
       ? a.id.localeCompare(b.id)
-      : sort === "expensive"
-        ? cost(b, -1) - cost(a, -1)
-        : cost(a, Infinity) - cost(b, Infinity),
+      : sort === "score"
+        ? score(b) - score(a) || cost(a, Infinity) - cost(b, Infinity)
+        : sort === "expensive"
+          ? cost(b, -1) - cost(a, -1)
+          : cost(a, Infinity) - cost(b, Infinity),
   );
   $("models").replaceChildren(
-    ...shown.map((m) => {
+    ...shown.flatMap((m) => {
       const row = el("tr", m.id === currentModel ? "current" : "");
       const name = el("td", "model-id");
       const [, author, ...rest] = m.id.split("/");
@@ -283,7 +289,16 @@ function renderModels() {
             "Retires " + new Date(m.retiresOn).toLocaleDateString(),
           ),
         );
-      const action = el("td", "number");
+      const action = el("td", "number row-actions");
+      const test = el(
+        "button",
+        "secondary small-button",
+        benchmarking.has(m.id) ? "Scoring…" : "Benchmark",
+      );
+      test.disabled = benchmarking.has(m.id);
+      test.setAttribute("aria-label", "Benchmark " + m.id);
+      test.onclick = () => benchmark(m.id);
+      action.append(test);
       if (m.id === currentModel) action.append(el("span", "badge", "In use"));
       else {
         const button = el(
@@ -301,18 +316,90 @@ function renderModels() {
         el("td", "number", price(m.inputPrice)),
         el("td", "number", price(m.outputPrice)),
         el("td", "number", price(m.cost)),
+        scoreCell(m.id),
         action,
       );
-      return row;
+      return openScores.has(m.id) && benchmarks[m.id]
+        ? [row, scoreDetails(m.id)]
+        : [row];
     }),
   );
   if (!shown.length) {
     const row = el("tr"),
       cell = el("td", "", "No models match.");
-    cell.colSpan = 5;
+    cell.colSpan = 6;
     row.append(cell);
     $("models").append(row);
   }
+}
+function scoreCell(id) {
+  const cell = el("td", "number"),
+    result = benchmarks[id];
+  if (!result) {
+    cell.textContent = "–";
+    return cell;
+  }
+  const button = el("button", "score", `${result.score}/${result.total}`);
+  button.setAttribute("aria-expanded", String(openScores.has(id)));
+  button.setAttribute("aria-label", `Score details for ${id}`);
+  button.onclick = () => {
+    if (!openScores.delete(id)) openScores.add(id);
+    renderModels();
+  };
+  cell.append(button);
+  if (result.outdated) cell.append(el("span", "outdated", "Outdated"));
+  return cell;
+}
+function scoreDetails(id) {
+  const result = benchmarks[id],
+    row = el("tr", "score-details"),
+    cell = el("td");
+  cell.colSpan = 6;
+  cell.append(
+    el(
+      "p",
+      "",
+      `Tested ${new Date(result.ranAt).toLocaleString()}, ${(result.ms / 1000).toFixed(1)} s per email on average.` +
+        (result.outdated
+          ? " The sample emails have changed since; run it again."
+          : ""),
+    ),
+  );
+  const list = el("ul");
+  for (const miss of result.misses)
+    list.append(
+      el(
+        "li",
+        "",
+        `${miss.name}: ` +
+          (miss.error ??
+            (miss.expected === null
+              ? `took ${miss.got} for a code.`
+              : miss.got === null
+                ? `missed ${miss.expected}.`
+                : `gave ${miss.got} instead of ${miss.expected}.`)),
+      ),
+    );
+  if (!result.misses.length) list.append(el("li", "", "No mistakes."));
+  cell.append(list);
+  row.append(cell);
+  return row;
+}
+async function benchmark(id) {
+  benchmarking.add(id);
+  renderModels();
+  try {
+    const result = await api("/api/benchmark", { model: id });
+    benchmarks[id] = { ...result, ranAt: Date.now(), outdated: false };
+    message(`${id} scored ${result.score} out of ${result.total}.`);
+  } catch (e) {
+    message(
+      `${id} could not be scored: ${e.message}` +
+        (e.detail ? ` (${e.detail})` : ""),
+    );
+  }
+  benchmarking.delete(id);
+  renderModels();
 }
 async function switchModel(id) {
   switching = id;
@@ -340,7 +427,7 @@ async function openModels(open) {
   $("model-toggle").textContent = open ? "Close" : "Change model";
   if (!open) return;
   try {
-    models = (await api("/api/models")).models;
+    ({ models, benchmarks } = await api("/api/models"));
     renderModels();
   } catch (e) {
     message(e.message);

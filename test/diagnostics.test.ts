@@ -10,7 +10,8 @@ import {
 } from "vitest";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { aiError, modelInfo } from "../src/ai";
-import { ruleExtraction } from "../src/extraction";
+import samples from "../src/samples.json";
+import { candidates, ruleExtraction } from "../src/extraction";
 import { poll } from "../src/poll";
 import { encrypt } from "../src/security";
 import schema1 from "../migrations/0001.sql?raw";
@@ -54,6 +55,7 @@ beforeEach(async () => {
     "logs",
     "processed",
     "leases",
+    "benchmarks",
   ])
     await env.DB.prepare("DELETE FROM " + table).run();
   mailboxStatus = 200;
@@ -292,9 +294,79 @@ describe("model choice", () => {
     expect(await active()).toBe("@cf/b/cheap");
   });
 });
+describe("benchmark", () => {
+  type Saved = {
+    benchmarks: Record<
+      string,
+      {
+        score: number;
+        total: number;
+        outdated: boolean;
+        misses: { name: string; expected: string | null; got: string | null }[];
+      }
+    >;
+  };
+  const id = "@cf/b/cheap";
+  beforeEach(() => {
+    vi.spyOn(env.AI, "models").mockResolvedValue([
+      { name: id, properties: [] },
+    ] as unknown as AiModelsSearchObject[]);
+  });
+  it("uses samples that would reach the model, half of them with a code", () => {
+    expect(samples).toHaveLength(20);
+    expect(samples.filter((s) => s.code)).toHaveLength(10);
+    for (const s of samples) {
+      const found = candidates({
+        id: "s",
+        from: "",
+        subject: s.subject,
+        text: s.text,
+        receivedAt: 0,
+      });
+      expect(found.length, s.name).toBeGreaterThan(0);
+      if (s.code) expect(found, s.name).toContain(s.code);
+    }
+  });
+  it("saves the score with each mistake and marks it outdated later", async () => {
+    // Right on everything, except that it falls for one invoice.
+    vi.spyOn(env.AI, "run").mockImplementation((async (
+      _model: string,
+      input: { messages: { content: string }[] },
+    ) => {
+      const { subject } = JSON.parse(input.messages[1].content);
+      const sample = samples.find((s) => s.subject === subject)!;
+      const code = sample.name === "Invoice" ? "20261187" : sample.code;
+      return {
+        response: { is_access_code: Boolean(code), code, confidence: 1 },
+      };
+    }) as never);
+    expect((await call("/api/benchmark", { model: id })).status).toBe(200);
+    const saved = async () => (await get<Saved>("/api/models")).benchmarks[id];
+    expect(await saved()).toMatchObject({
+      score: 19,
+      total: 20,
+      outdated: false,
+      misses: [{ name: "Invoice", expected: null, got: "20261187" }],
+    });
+    await env.DB.prepare("UPDATE benchmarks SET setup='old'").run();
+    expect((await saved()).outdated).toBe(true);
+  });
+  it("saves no score when Cloudflare refuses the calls", async () => {
+    vi.spyOn(env.AI, "run").mockRejectedValue(
+      new Error("4006: daily free allocation used"),
+    );
+    expect((await call("/api/benchmark", { model: id })).status).toBe(422);
+    expect((await get<Saved>("/api/models")).benchmarks).toEqual({});
+  });
+});
 describe("protection", () => {
   it("serves none of it without the owner's sign-in or from another site", async () => {
-    for (const path of ["/api/logs", "/api/models", "/api/diagnostics"])
+    for (const path of [
+      "/api/logs",
+      "/api/models",
+      "/api/diagnostics",
+      "/api/benchmark",
+    ])
       for (const method of ["GET", "POST"])
         expect(
           (
@@ -304,7 +376,7 @@ describe("protection", () => {
             })
           ).status,
         ).toBe(401);
-    for (const path of ["/api/models", "/api/diagnostics"])
+    for (const path of ["/api/models", "/api/diagnostics", "/api/benchmark"])
       expect(
         (await call(path, {}, { Origin: "https://evil.example" })).status,
       ).toBe(403);

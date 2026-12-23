@@ -111,6 +111,8 @@ Create a client secret and configure delegated `Mail.Read`, `User.Read`, and `of
 
 The default model is `AI_MODEL` in `wrangler.jsonc`, currently `@cf/google/gemma-4-26b-a4b-it`. **Change model** in the control panel lists the text models Cloudflare currently offers with their prices, cheapest first, and switches without a redeploy. Before a switch, the model must read a synthetic code email and reject a synthetic order email; otherwise the current model stays. The choice is stored in D1 and overrides `AI_MODEL`. Hosted models run directly through the Workers AI binding.
 
+**Benchmark** scores a model on the 20 synthetic emails in `src/samples.json`, ten with a login code and ten without. The score, speed and mistakes are saved per model until the next run, and marked outdated when the samples or the prompt change. A run makes 20 model calls, billed as usual.
+
 For optional Gemini support, first create an AI Gateway named `email-code-display` with logging and caching disabled, then set `AI_MODEL` to `google/gemini-2.5-flash-lite`, and don't choose a model in the control panel. Gemini requests disable logging and caching explicitly. Enable AI Gateway Unified Billing credits or a supported provider key in your Cloudflare account before switching. Without model access, only strict, explicitly labelled codes are extracted using rules.
 
 Only messages with code-like candidates invoke the model; inputs are capped to 10,000 body characters.

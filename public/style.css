@@ -474,6 +474,31 @@ tr:last-child td {
 .model-id .retires {
   color: var(--danger);
 }
+.row-actions > * + * {
+  margin-left: 6px;
+}
+.score {
+  padding: 2px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.outdated {
+  display: block;
+  color: var(--danger);
+  font-size: 12px;
+}
+.score-details p,
+.score-details ul {
+  margin: 0;
+  font-size: 13px;
+}
+.score-details ul {
+  padding: 6px 0 0 18px;
+}
 .checks {
   list-style: none;
   margin: 14px 0 0;
@@ -642,15 +667,35 @@ footer {
   .log-title {
     flex-basis: 100%;
   }
-  th,
-  td {
-    padding: 9px 8px;
-  }
-  /* Input and output prices; the estimate stays. */
-  th:nth-child(2),
-  td:nth-child(2),
-  th:nth-child(3),
-  td:nth-child(3) {
+  /* One stacked block per model: name, then cost and score, then buttons. */
+  thead {
     display: none;
+  }
+  #models tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  #models td {
+    padding: 0;
+    border: 0;
+  }
+  #models td:first-child,
+  #models .row-actions {
+    grid-column: 1 / -1;
+    text-align: left;
+  }
+  #models td:nth-child(2),
+  #models td:nth-child(3) {
+    display: none;
+  }
+  #models td:nth-child(4) {
+    text-align: left;
+  }
+  #models td:nth-child(4)::after {
+    content: " per 1,000 emails";
+    color: var(--muted);
   }
 }
