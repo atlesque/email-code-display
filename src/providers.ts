@@ -185,6 +185,7 @@ export async function* messages(
             from: header("from"),
             text: gmailText(msg.payload),
             receivedAt,
+            url: `https://mail.google.com/mail/?authuser=${encodeURIComponent(account.email)}#all/${msg.id}`,
           };
       }
       page = list.nextPageToken ?? "";
@@ -192,7 +193,7 @@ export async function* messages(
   } else {
     const query = new URLSearchParams({
       $filter: `receivedDateTime ge ${new Date(cutoff).toISOString()}`,
-      $select: "id,subject,from,body,receivedDateTime",
+      $select: "id,subject,from,body,receivedDateTime,webLink",
       $orderby: "receivedDateTime desc",
       $top: "50",
     });
@@ -206,6 +207,7 @@ export async function* messages(
           from?: { emailAddress?: { address?: string } };
           body?: { content: string; contentType: string };
           receivedDateTime: string;
+          webLink?: string;
         }[];
         "@odata.nextLink"?: string;
       }>(url, token);
@@ -221,6 +223,7 @@ export async function* messages(
               : (m.body?.content ?? "")
             ).slice(0, 15000),
             receivedAt,
+            url: m.webLink?.startsWith("https://") ? m.webLink : undefined,
           };
       }
       const next = list["@odata.nextLink"];

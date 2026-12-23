@@ -8,11 +8,23 @@ async function api(path, body) {
   if (response.redirected || response.status === 401 || response.status === 403)
     throw new Error("Cloudflare Access sign-in required");
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Request failed");
+  if (!response.ok)
+    throw Object.assign(new Error(result.error || "Request failed"), {
+      detail: result.detail,
+    });
   return result;
 }
-function message(text) {
+let messageTimer;
+function message(text, keep = false) {
+  clearTimeout(messageTimer);
   $("message").textContent = text;
+  if (!keep) messageTimer = setTimeout(() => message("", true), 10000);
+}
+function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
 }
 async function refresh() {
   try {
@@ -68,6 +80,8 @@ async function refresh() {
           `${p === "gmail" ? "Google" : "Microsoft"} OAuth not configured.`,
       )
       .join(" ");
+    renderModelStatus(s.model, s.aiHealth);
+    syncAccountFilter(s.accounts);
     $("mail-test").title = s.mailTestTo
       ? "Sends a real code email to " + s.mailTestTo
       : "";
@@ -76,7 +90,7 @@ async function refresh() {
       : "No checks yet.";
   } catch (e) {
     $("dashboard").hidden = true;
-    message("Session expired. Reload to sign in.");
+    message("Session expired. Reload to sign in.", true);
   }
 }
 $("check").onclick = async () => {
@@ -105,7 +119,10 @@ $("mail-test").onclick = async () => {
     $("mail-test").disabled = true;
     const sent = await api("/api/test-mail", {});
     mailTest = { ...sent, lastCheck: 0 };
-    message(`Sent code ${sent.code} to ${sent.to}. Waiting for the inbox…`);
+    message(
+      `Sent code ${sent.code} to ${sent.to}. Waiting for the inbox…`,
+      true,
+    );
     trackMailTest();
   } catch (e) {
     $("mail-test").disabled = false;
@@ -206,8 +223,302 @@ $("screen").onclick = () => {
 };
 document.addEventListener("visibilitychange", pollDisplay);
 
-refresh().then(pollDisplay);
+// AI model
+let models = [],
+  currentModel = "",
+  switching = "";
+const price = (value) =>
+  value === null
+    ? "–"
+    : "$" +
+      value.toLocaleString("en-US", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 4,
+      });
+function renderModelStatus(model, health) {
+  const changed = currentModel !== model;
+  currentModel = model;
+  $("model-name").textContent = model;
+  const badge = $("model-health");
+  badge.className = "badge" + (!health ? " off" : health.ok ? "" : " warn");
+  badge.textContent = !health
+    ? "Not used yet"
+    : (health.ok ? "Working" : "Failing") +
+      ", " +
+      new Date(health.at).toLocaleString();
+  const failing = Boolean(health && !health.ok);
+  $("alert").hidden = !failing;
+  if (failing) {
+    $("alert-title").textContent =
+      "The AI model is failing, so codes can be missed";
+    $("alert-text").textContent =
+      `${model}: ${health.error}` +
+      (health.detail ? ` (${health.detail})` : "");
+  }
+  if (changed && models.length) renderModels();
+}
+function renderModels() {
+  const query = $("model-search").value.trim().toLowerCase(),
+    sort = $("model-sort").value;
+  const shown = models.filter((m) => m.id.toLowerCase().includes(query));
+  const cost = (m, missing) => (m.cost === null ? missing : m.cost);
+  shown.sort((a, b) =>
+    sort === "name"
+      ? a.id.localeCompare(b.id)
+      : sort === "expensive"
+        ? cost(b, -1) - cost(a, -1)
+        : cost(a, Infinity) - cost(b, Infinity),
+  );
+  $("models").replaceChildren(
+    ...shown.map((m) => {
+      const row = el("tr", m.id === currentModel ? "current" : "");
+      const name = el("td", "model-id");
+      const [, author, ...rest] = m.id.split("/");
+      name.append(el("strong", "", rest.join("/")), el("span", "", author));
+      if (m.retiresOn)
+        name.append(
+          el(
+            "span",
+            "retires",
+            "Retires " + new Date(m.retiresOn).toLocaleDateString(),
+          ),
+        );
+      const action = el("td", "number");
+      if (m.id === currentModel) action.append(el("span", "badge", "In use"));
+      else {
+        const button = el(
+          "button",
+          "secondary small-button",
+          switching === m.id ? "Testing…" : "Use",
+        );
+        button.disabled = Boolean(switching);
+        button.setAttribute("aria-label", "Use " + m.id);
+        button.onclick = () => switchModel(m.id);
+        action.append(button);
+      }
+      row.append(
+        name,
+        el("td", "number", price(m.inputPrice)),
+        el("td", "number", price(m.outputPrice)),
+        el("td", "number", price(m.cost)),
+        action,
+      );
+      return row;
+    }),
+  );
+  if (!shown.length) {
+    const row = el("tr"),
+      cell = el("td", "", "No models match.");
+    cell.colSpan = 5;
+    row.append(cell);
+    $("models").append(row);
+  }
+}
+async function switchModel(id) {
+  switching = id;
+  renderModels();
+  message(`Testing ${id} on two sample emails…`, true);
+  try {
+    const result = await api("/api/models", { model: id });
+    currentModel = id;
+    message(
+      `Now using ${id}. It read both test emails in ${(result.ms / 1000).toFixed(1)} s.`,
+    );
+  } catch (e) {
+    message(
+      `Still using ${currentModel}. ${id} failed the test: ${e.message}` +
+        (e.detail ? ` (${e.detail})` : ""),
+    );
+  }
+  switching = "";
+  renderModels();
+  refresh();
+}
+async function openModels(open) {
+  $("model-picker").hidden = !open;
+  $("model-toggle").setAttribute("aria-expanded", String(open));
+  $("model-toggle").textContent = open ? "Close" : "Change model";
+  if (!open) return;
+  try {
+    models = (await api("/api/models")).models;
+    renderModels();
+  } catch (e) {
+    message(e.message);
+  }
+}
+$("model-toggle").onclick = () => openModels($("model-picker").hidden);
+$("alert-action").onclick = async () => {
+  await openModels(true);
+  $("model-card").scrollIntoView({ behavior: "smooth" });
+};
+$("model-search").oninput = renderModels;
+$("model-sort").onchange = renderModels;
+
+// Activity
+const OUTCOMES = {
+  code: ["Code found", ""],
+  none: ["No code", " off"],
+  ai_failed: ["AI failed", " warn"],
+  mailbox_failed: ["Inbox check failed", " warn"],
+};
+let logs = [],
+  logsMore = false,
+  olderLoaded = false;
+const openLogs = new Set();
+function syncAccountFilter(accounts) {
+  const select = $("log-account"),
+    value = select.value;
+  select.replaceChildren(
+    new Option("All inboxes", ""),
+    ...accounts.map((a) => new Option(a.email, a.id)),
+  );
+  select.value = accounts.some((a) => a.id === value) ? value : "";
+}
+async function loadLogs(older = false) {
+  if (document.hidden || $("dashboard").hidden) return;
+  const filter = {
+    account: $("log-account").value,
+    outcome: $("log-outcome").value,
+  };
+  const query = new URLSearchParams(filter);
+  if (older && logs.length) query.set("before", logs.at(-1).checkedAt);
+  try {
+    const result = await api("/api/logs?" + query);
+    // The filter changed while this request was running.
+    if (
+      filter.account !== $("log-account").value ||
+      filter.outcome !== $("log-outcome").value
+    )
+      return;
+    logs = older ? [...logs, ...result.entries] : result.entries;
+    logsMore = result.more;
+    olderLoaded = older || olderLoaded;
+    renderLogs();
+  } catch (e) {
+    message(e.message);
+  }
+}
+function renderLogs() {
+  $("logs-more").hidden = !logsMore;
+  if (!logs.length) {
+    $("logs").replaceChildren(
+      el("p", "small", "Nothing here yet. Entries are kept for 7 days."),
+    );
+    return;
+  }
+  $("logs").replaceChildren(
+    ...logs.map((entry) => {
+      const [label, tone] = OUTCOMES[entry.outcome];
+      const details = el("details", "log");
+      details.open = openLogs.has(entry.id);
+      details.ontoggle = () =>
+        details.open ? openLogs.add(entry.id) : openLogs.delete(entry.id);
+      const summary = el("summary");
+      const title = el("div", "log-title");
+      title.append(
+        el(
+          "strong",
+          "",
+          entry.subject ||
+            (entry.outcome === "mailbox_failed"
+              ? "Inbox could not be checked"
+              : "(no subject)"),
+        ),
+        el(
+          "span",
+          "",
+          [
+            entry.from,
+            entry.account,
+            new Date(entry.checkedAt).toLocaleString(),
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        ),
+      );
+      summary.append(title);
+      if (entry.code) summary.append(el("code", "", entry.code));
+      if (entry.outcome === "code" && (entry.error || entry.pushFailed))
+        summary.append(
+          el("span", "badge warn", entry.pushFailed ? "Not sent" : "AI failed"),
+        );
+      summary.append(el("span", "badge" + tone, label));
+      const facts = el("dl");
+      const fact = (name, value) => {
+        if (value) facts.append(el("dt", "", name), el("dd", "", value));
+      };
+      fact("Result", entry.note);
+      fact(
+        "Problem",
+        entry.error && entry.count > 1
+          ? `${entry.error} Happened ${entry.count} times.`
+          : entry.error,
+      );
+      fact("Error text", entry.detail);
+      fact("AI model", entry.model);
+      fact("Push", entry.push);
+      fact(
+        "Received",
+        entry.receivedAt &&
+          `${new Date(entry.receivedAt).toLocaleString()}, checked ${Math.max(0, Math.round((entry.checkedAt - entry.receivedAt) / 1000))} s later`,
+      );
+      details.append(summary, facts);
+      if (entry.url) {
+        const link = el("a", "small", "Open email");
+        link.href = entry.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        details.append(link);
+      }
+      return details;
+    }),
+  );
+}
+$("log-account").onchange = $("log-outcome").onchange = () => {
+  olderLoaded = false;
+  loadLogs();
+};
+$("logs-more").onclick = () => loadLogs(true);
+$("diagnose").onclick = async () => {
+  const button = $("diagnose"),
+    list = $("diagnostics");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  try {
+    const { checks } = await api("/api/diagnostics", {});
+    list.replaceChildren(
+      ...checks.map((c) => {
+        const item = el("li"),
+          text = el("div");
+        text.append(
+          el("strong", "", c.name),
+          el("span", "", c.text + (c.detail ? ` (${c.detail})` : "")),
+        );
+        item.append(
+          text,
+          el("span", "badge" + (c.ok ? "" : " warn"), c.ok ? "OK" : "Problem"),
+        );
+        return item;
+      }),
+    );
+    list.hidden = false;
+    refresh();
+  } catch (e) {
+    message(e.message);
+  }
+  button.disabled = false;
+  button.textContent = "Run diagnostics";
+};
+
+refresh().then(() => {
+  pollDisplay();
+  loadLogs();
+});
 setInterval(refresh, 15000);
+// Keeps older pages in place once they are loaded.
+setInterval(() => {
+  if (!olderLoaded) loadLogs();
+}, 15000);
 setInterval(pollDisplay, POLL_MS);
 setInterval(renderScreen, 250);
 setInterval(trackMailTest, 1000);

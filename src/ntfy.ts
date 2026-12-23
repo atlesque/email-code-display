@@ -39,13 +39,17 @@ export function ntfyRequest(env: NtfyEnv, code: Extracted): Request | null {
     }),
   });
 }
-export async function notifyNtfy(env: NtfyEnv, code: Extracted): Promise<void> {
+// Returns what happened, for the activity log, or undefined when push is off.
+export async function notifyNtfy(
+  env: NtfyEnv,
+  code: Extracted,
+): Promise<{ ok: boolean; text: string } | undefined> {
   let request: Request | null;
   try {
     request = ntfyRequest(env, code);
   } catch {
     console.error(JSON.stringify({ event: "ntfy_config_invalid" }));
-    return;
+    return { ok: false, text: "The ntfy settings are invalid." };
   }
   if (!request) return;
   try {
@@ -53,10 +57,11 @@ export async function notifyNtfy(env: NtfyEnv, code: Extracted): Promise<void> {
       signal: AbortSignal.timeout(10000),
     });
     await response.body?.cancel();
-    if (!response.ok)
-      console.error(
-        JSON.stringify({ event: "ntfy_failed", status: response.status }),
-      );
+    if (response.ok) return { ok: true, text: "Sent to ntfy." };
+    console.error(
+      JSON.stringify({ event: "ntfy_failed", status: response.status }),
+    );
+    return { ok: false, text: `ntfy answered HTTP ${response.status}.` };
   } catch (error) {
     // Never log the code, URL or credentials.
     console.error(
@@ -65,5 +70,6 @@ export async function notifyNtfy(env: NtfyEnv, code: Extracted): Promise<void> {
         reason: error instanceof Error ? error.name : "unknown",
       }),
     );
+    return { ok: false, text: "The ntfy server did not respond." };
   }
 }

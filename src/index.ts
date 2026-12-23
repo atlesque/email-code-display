@@ -15,8 +15,18 @@ import {
   type Provider,
 } from "./providers";
 import { poll } from "./poll";
+import {
+  activeModel,
+  aiHealth,
+  listModels,
+  recordHealth,
+  selectModel,
+  testModel,
+} from "./ai";
+import { readLogs } from "./log";
+import { diagnose } from "./diagnostics";
 import { hook, renewWatches } from "./push";
-import { extract, type Extracted } from "./extraction";
+import { validateExtraction, type Extracted } from "./extraction";
 import { sendMailTest } from "./mailtest";
 function redirect(
   path: string,
@@ -165,6 +175,7 @@ async function route(
       const last = await env.DB.prepare(
         "SELECT value FROM settings WHERE key='last_poll'",
       ).first<{ value: string }>();
+      const model = await activeModel(env);
       return json({
         accounts: accounts.results,
         lastPoll: Number(last?.value ?? 0),
@@ -174,7 +185,8 @@ async function route(
             env.MICROSOFT_CLIENT_ID && env.MICROSOFT_CLIENT_SECRET,
           ),
         },
-        model: env.AI_MODEL,
+        model,
+        aiHealth: await aiHealth(env, model),
         mailTestTo: env.MAIL_TEST_TO,
       });
     }
@@ -193,27 +205,50 @@ async function route(
       await env.DB.batch([
         env.DB.prepare("DELETE FROM codes WHERE account_id=?").bind(id),
         env.DB.prepare("DELETE FROM processed WHERE account_id=?").bind(id),
+        env.DB.prepare("DELETE FROM logs WHERE account_id=?").bind(id),
         env.DB.prepare("DELETE FROM watches WHERE account_id=?").bind(id),
         env.DB.prepare("DELETE FROM accounts WHERE id=?").bind(id),
       ]);
       return json({ ok: true });
     }
-    if (path === "/api/test-model" && request.method === "POST") {
-      const result = await extract(
-        {
-          id: "synthetic-test",
-          subject: "Your sign-in code",
-          from: "test@example.com",
-          text: "Your verification code is 123456. It expires in five minutes.",
-          receivedAt: Date.now(),
-        },
-        env,
+    if (path === "/api/logs" && request.method === "GET")
+      return json(
+        await readLogs(env, {
+          account: url.searchParams.get("account") ?? undefined,
+          outcome: url.searchParams.get("outcome") ?? undefined,
+          before: Number(url.searchParams.get("before")) || undefined,
+        }),
       );
-      return json({
-        model: env.AI_MODEL,
-        source: result?.source ?? null,
-        ok: result?.code === "123456",
-      });
+    if (path === "/api/diagnostics" && request.method === "POST")
+      return json({ checks: await diagnose(env) });
+    if (path === "/api/models" && request.method === "GET") {
+      try {
+        return json({
+          current: await activeModel(env),
+          models: await listModels(env),
+        });
+      } catch {
+        console.error(JSON.stringify({ event: "model_list_failed" }));
+        return json({ error: "Cloudflare's model list is unavailable" }, 502);
+      }
+    }
+    if (path === "/api/models" && request.method === "POST") {
+      const { model } = await boundedJson<{ model: string }>(
+        new Response(request.body),
+        4096,
+      );
+      if (!(await listModels(env)).some((m) => m.id === model))
+        return json({ error: "This model is not available" }, 400);
+      const result = await testModel(
+        env,
+        model,
+        (answer, mail) => validateExtraction(answer, mail)?.code ?? null,
+      );
+      // A model that can't do the job never replaces the current one.
+      if (!result.ok) return json({ ...result, model }, 422);
+      await selectModel(env, model);
+      await recordHealth(env, model);
+      return json({ ...result, model });
     }
     if (path === "/api/test-mail" && request.method === "POST") {
       try {

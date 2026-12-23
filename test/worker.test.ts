@@ -60,7 +60,7 @@ const mail: Mail = {
 };
 beforeEach(async () => {
   await env.DB.exec(
-    "CREATE TABLE IF NOT EXISTS codes (id TEXT PRIMARY KEY,account_id TEXT,payload TEXT,received_at INTEGER,expires_at INTEGER,dismissed INTEGER DEFAULT 0); CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY,provider TEXT,email TEXT,token TEXT,connected_at INTEGER,last_checked INTEGER,status TEXT); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS oauth_states (id TEXT PRIMARY KEY,provider TEXT,verifier TEXT,expires_at INTEGER); CREATE TABLE IF NOT EXISTS watches (account_id TEXT PRIMARY KEY,subscription_id TEXT,secret TEXT,expires_at INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0);",
+    "CREATE TABLE IF NOT EXISTS codes (id TEXT PRIMARY KEY,account_id TEXT,payload TEXT,received_at INTEGER,expires_at INTEGER,dismissed INTEGER DEFAULT 0); CREATE TABLE IF NOT EXISTS accounts (id TEXT PRIMARY KEY,provider TEXT,email TEXT,token TEXT,connected_at INTEGER,last_checked INTEGER,status TEXT); CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY,value TEXT); CREATE TABLE IF NOT EXISTS oauth_states (id TEXT PRIMARY KEY,provider TEXT,verifier TEXT,expires_at INTEGER); CREATE TABLE IF NOT EXISTS watches (account_id TEXT PRIMARY KEY,subscription_id TEXT,secret TEXT,expires_at INTEGER NOT NULL DEFAULT 0,retry_at INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS logs (id TEXT PRIMARY KEY,account_id TEXT NOT NULL,outcome TEXT NOT NULL,payload TEXT NOT NULL,problem INTEGER NOT NULL DEFAULT 0,checked_at INTEGER NOT NULL,count INTEGER NOT NULL DEFAULT 1);",
   );
   await env.DB.exec(
     "DELETE FROM codes; DELETE FROM accounts; DELETE FROM settings; DELETE FROM oauth_states; DELETE FROM watches;",

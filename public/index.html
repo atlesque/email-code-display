@@ -63,6 +63,15 @@
           </svg>
         </a>
       </header>
+      <div id="alert" class="alert" role="alert" hidden>
+        <div>
+          <strong id="alert-title"></strong>
+          <p id="alert-text"></p>
+        </div>
+        <button id="alert-action" class="secondary small-button">
+          Choose a model
+        </button>
+      </div>
       <div id="dashboard" class="grid" hidden>
         <section class="card">
           <div class="card-head">
@@ -120,6 +129,96 @@
             >
           </div>
           <p id="last-poll" class="small"></p>
+        </section>
+        <section class="card wide" id="model-card">
+          <div class="card-head">
+            <span class="card-label">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+                <path
+                  d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"
+                />
+              </svg>
+              AI model
+            </span>
+            <button
+              id="model-toggle"
+              class="secondary small-button"
+              aria-expanded="false"
+              aria-controls="model-picker"
+            >
+              Change model
+            </button>
+          </div>
+          <p class="model-current">
+            <strong id="model-name"></strong>
+            <span id="model-health" class="badge"></span>
+          </p>
+          <div id="model-picker" hidden>
+            <div class="filters">
+              <input
+                id="model-search"
+                type="search"
+                placeholder="Filter models"
+                aria-label="Filter models"
+              />
+              <select id="model-sort" aria-label="Sort models">
+                <option value="cheap">Cheapest first</option>
+                <option value="expensive">Most expensive first</option>
+                <option value="name">Name</option>
+              </select>
+            </div>
+            <div class="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">Model</th>
+                    <th scope="col" class="number">Input / 1M</th>
+                    <th scope="col" class="number">Output / 1M</th>
+                    <th scope="col" class="number">1,000 emails</th>
+                    <th scope="col"><span class="sr-only">Switch</span></th>
+                  </tr>
+                </thead>
+                <tbody id="models"></tbody>
+              </table>
+            </div>
+            <p class="small">
+              Prices are Cloudflare's, in US dollars per million tokens. The
+              cost of 1,000 emails is an estimate for about 1,000 tokens in and
+              50 out per email. A model must pass two test emails before it is
+              used.
+            </p>
+          </div>
+        </section>
+        <section class="card wide">
+          <div class="card-head">
+            <span class="card-label">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 6h16M4 12h16M4 18h10" />
+              </svg>
+              Activity
+            </span>
+            <button id="diagnose" class="secondary small-button">
+              Run diagnostics
+            </button>
+          </div>
+          <ul id="diagnostics" class="checks" hidden></ul>
+          <div class="filters">
+            <select id="log-account" aria-label="Inbox">
+              <option value="">All inboxes</option>
+            </select>
+            <select id="log-outcome" aria-label="Result">
+              <option value="">All checked emails</option>
+              <option value="codes">Codes found</option>
+              <option value="problems">Problems</option>
+            </select>
+          </div>
+          <div id="logs"></div>
+          <div class="actions">
+            <button id="logs-more" class="secondary small-button" hidden>
+              Show older
+            </button>
+          </div>
         </section>
       </div>
       <p id="message" role="status" aria-live="polite"></p>

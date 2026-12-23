@@ -39,7 +39,7 @@
     "GOOGLE_CLIENT_ID": "426701478658-rtqlksv1thd4fl7vqh0o3ik4svehb8sk.apps.googleusercontent.com",
     "MICROSOFT_CLIENT_ID": "0c8a3602-21b5-46cc-9a34-f2ce40876183",
     "MICROSOFT_TENANT": "common",
-    "AI_MODEL": "@cf/qwen/qwen3-30b-a3b-fp8",
+    "AI_MODEL": "@cf/google/gemma-4-26b-a4b-it",
     "MAIL_TEST_FROM": "codes@atlesque.dev",
     "MAIL_TEST_TO": "alexander@atlesque.media",
   },
