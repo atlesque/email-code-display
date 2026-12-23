@@ -65,14 +65,17 @@
           five minutes after the message was received and are removed during the
           next successful scheduled cleanup. Message identifiers are kept for up
           to one hour to avoid duplicate analysis. OAuth state expires after ten
-          minutes. Pushed ntfy messages follow that server's cache settings.
+          minutes. Pushed ntfy messages follow that server's cache settings. The
+          activity log keeps the subject, sender, result, and any code of each
+          checked email for seven days, encrypted, and shows them only in the
+          private control panel.
         </p>
         <h2>Disconnect</h2>
         <p>
-          Disconnecting an inbox removes its local tokens, codes, and
-          processed-message identifiers. You can also revoke the application's
-          permissions from Google or Microsoft account settings. The private
-          control panel requires Cloudflare Access authentication as
+          Disconnecting an inbox removes its local tokens, codes, activity log,
+          and processed-message identifiers. You can also revoke the
+          application's permissions from Google or Microsoft account settings.
+          The private control panel requires Cloudflare Access authentication as
           alexander@atlesque.media. Browser sessions expire after 24 hours.
         </p>
         <p>

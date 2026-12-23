@@ -2,6 +2,12 @@ import { access, messages, type Account } from "./providers";
 import { extract } from "./extraction";
 import { encrypt } from "./security";
 import { notifyNtfy } from "./ntfy";
+import {
+  LOG_RETENTION_MS,
+  logStatement,
+  setLogPayload,
+  type LogPayload,
+} from "./log";
 // "unwatched" skips accounts with live push, for the cron's fallback check.
 export type PollScope = "all" | "unwatched";
 // A check requested while another runs is not dropped: the running check
@@ -27,6 +33,18 @@ export async function poll(env: Env, scope: PollScope = "all"): Promise<void> {
 // lease must expire on its own before the next push arrives, or every check
 // until then is skipped and codes in that window are lost.
 export const LEASE_MS = 25000;
+export function mailboxError(error: unknown): string {
+  if (!(error instanceof Error)) return "The inbox check failed.";
+  if (error.message === "Reconnect account")
+    return "The sign-in for this inbox has expired. Connect it again.";
+  if (error.name === "TimeoutError")
+    return "The mail provider did not respond in time.";
+  if (error.message === "Token service unavailable")
+    return "The mail provider's sign-in service is unavailable.";
+  const status = error.message.match(/^Mailbox HTTP (\d+)$/)?.[1];
+  if (status) return `The mail provider answered HTTP ${status}.`;
+  return `The inbox check failed (${error.name}).`;
+}
 // Returns false when another check holds the lease.
 async function check(env: Env, scope: PollScope): Promise<boolean> {
   const now = Date.now(),
@@ -67,14 +85,33 @@ async function check(env: Env, scope: PollScope): Promise<boolean> {
             mail.receivedAt + 5 * 60000 <= Date.now()
           )
             continue;
-          const code = await extract(mail, env);
+          const { code, note, model, error } = await extract(mail, env);
+          const id = account.id + ":" + mail.id;
+          const payload: LogPayload = {
+            subject: mail.subject.slice(0, 300),
+            from: mail.from.slice(0, 200),
+            receivedAt: mail.receivedAt,
+            url: mail.url,
+            code: code?.code,
+            source: code?.source,
+            model,
+            note,
+            error: error?.message,
+            detail: error?.detail,
+          };
           const statements = [
             env.DB.prepare(
               "INSERT OR IGNORE INTO processed(account_id,message_id,expires_at) VALUES(?,?,?)",
             ).bind(account.id, mail.id, now + 3600000),
+            await logStatement(
+              env,
+              id,
+              account.id,
+              code ? "code" : error ? "ai_failed" : "none",
+              payload,
+            ),
           ];
           if (code) {
-            const id = account.id + ":" + mail.id;
             const expiresAt = mail.receivedAt + 5 * 60000;
             statements.push(
               env.DB.prepare(
@@ -92,7 +129,15 @@ async function check(env: Env, scope: PollScope): Promise<boolean> {
             );
           }
           const results = await env.DB.batch(statements);
-          if (code && results[1].meta.changes) await notifyNtfy(env, code);
+          if (code && results[2].meta.changes) {
+            const push = await notifyNtfy(env, code);
+            if (push)
+              await setLogPayload(env, id, {
+                ...payload,
+                push: push.text,
+                pushFailed: !push.ok,
+              });
+          }
         }
         await env.DB.prepare(
           "UPDATE accounts SET last_checked=?,status='connected' WHERE id=?",
@@ -104,9 +149,20 @@ async function check(env: Env, scope: PollScope): Promise<boolean> {
           error instanceof Error && error.message === "Reconnect account"
             ? "Reconnect account"
             : "Check failed; will retry";
-        await env.DB.prepare("UPDATE accounts SET status=? WHERE id=?")
-          .bind(message, account.id)
-          .run();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE accounts SET status=? WHERE id=?").bind(
+            message,
+            account.id,
+          ),
+          // Repeats within an hour count up on one entry.
+          await logStatement(
+            env,
+            `${account.id}:failed:${Math.floor(now / 3600000)}`,
+            account.id,
+            "mailbox_failed",
+            { error: mailboxError(error) },
+          ),
+        ]);
         console.error(
           JSON.stringify({
             event: "mailbox_check_failed",
@@ -119,6 +175,9 @@ async function check(env: Env, scope: PollScope): Promise<boolean> {
       env.DB.prepare("DELETE FROM codes WHERE expires_at<?").bind(Date.now()),
       env.DB.prepare("DELETE FROM processed WHERE expires_at<?").bind(
         Date.now(),
+      ),
+      env.DB.prepare("DELETE FROM logs WHERE checked_at<?").bind(
+        Date.now() - LOG_RETENTION_MS,
       ),
       env.DB.prepare("DELETE FROM oauth_states WHERE expires_at<?").bind(
         Date.now(),

@@ -9,7 +9,7 @@ Production deployment: https://codes.atlesque.dev
 1. Connect one or more Gmail or Outlook mailboxes through OAuth with read-only mail permissions.
 2. Gmail (through Pub/Sub) and Outlook (through a Microsoft Graph subscription) call the Worker when the inbox changes, and the Worker checks new inbox messages, starting at the moment each account was connected. A once-a-minute cron renews those subscriptions and checks any account without a live one. A five-minute lookback catches messages delayed between checks. It does not mark messages read.
 3. Likely code messages go to the configured model through the Cloudflare AI binding. The model classifies the email; the Worker accepts only high-confidence codes that appear verbatim in the message. A strict explicitly-labelled code extractor handles AI outages.
-4. Tokens and code payloads are encrypted using AES-256-GCM in D1. Message bodies are not stored. D1 leases serialize inbox checks.
+4. Tokens and code payloads are encrypted using AES-256-GCM in D1. Message bodies are not stored; the activity log keeps encrypted subjects, senders and codes for seven days. D1 leases serialize inbox checks.
 5. The board authenticates using its own key over verified HTTPS. It receives only a code, sender domain, provider, and remaining display time. Codes disappear five minutes after email arrival, including while offline.
 
 This is a single-owner service, not a multi-tenant SaaS. The repo is public; the deployment's credentials and mailboxes are private.
@@ -109,9 +109,19 @@ Create a client secret and configure delegated `Mail.Read`, `User.Read`, and `of
 
 ### AI model
 
-The configured model is `@cf/qwen/qwen3-30b-a3b-fp8`, hosted by Cloudflare. A live synthetic extraction was verified. Hosted models run directly through the Workers AI binding. For optional Gemini support, first create an AI Gateway named `email-code-display` with logging and caching disabled, then set `AI_MODEL` to `google/gemini-2.5-flash-lite`. Gemini requests disable logging and caching explicitly. Enable AI Gateway Unified Billing credits or a supported provider key in your Cloudflare account before switching. Without model access, only strict, explicitly labelled codes are extracted using rules.
+The default model is `AI_MODEL` in `wrangler.jsonc`, currently `@cf/google/gemma-4-26b-a4b-it`. **Change model** in the control panel lists the text models Cloudflare currently offers with their prices, cheapest first, and switches without a redeploy. Before a switch, the model must read a synthetic code email and reject a synthetic order email; otherwise the current model stays. The choice is stored in D1 and overrides `AI_MODEL`. Hosted models run directly through the Workers AI binding.
 
-Documented model prices at setup: Qwen $0.0509 / million input tokens, $0.335 / million output tokens; Gemini $0.10 / million input tokens, $0.40 / million output tokens. Cloudflare infrastructure and credit-purchase fees are separate. Only messages with code-like candidates invoke the model; inputs are capped to 10,000 body characters.
+**Benchmark** scores a model on the 20 synthetic emails in `src/samples.json`, ten with a login code and ten without. The score, speed and mistakes are saved per model until the next run, and marked outdated when the samples or the prompt change. A run makes 20 model calls, billed as usual.
+
+For optional Gemini support, first create an AI Gateway named `email-code-display` with logging and caching disabled, then set `AI_MODEL` to `google/gemini-2.5-flash-lite`, and don't choose a model in the control panel. Gemini requests disable logging and caching explicitly. Enable AI Gateway Unified Billing credits or a supported provider key in your Cloudflare account before switching. Without model access, only strict, explicitly labelled codes are extracted using rules.
+
+Only messages with code-like candidates invoke the model; inputs are capped to 10,000 body characters.
+
+### Activity and diagnostics
+
+**Activity** lists every checked email for seven days, per inbox or for all of them: the code or the reason there is none, the model used, any AI, inbox or ntfy failure, and a link to the email. Subjects, senders and codes are encrypted in D1. When the model's last answer was a failure, such as a retired model or a timeout, a warning appears at the top of the control panel.
+
+**Run diagnostics** tests the active model on two synthetic emails, reads each inbox's profile, and checks that the ntfy server is up. It does not publish to ntfy.
 
 ## Feather firmware
 
